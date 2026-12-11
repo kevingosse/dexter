@@ -218,7 +218,7 @@ if ON_WINDOWS:
     )
     THIS_MAC_DONE = (
         "Dexter-1 is set up to run on this PC's NVIDIA GPU. The first act installs the server and downloads the model, "
-        "about 6 GB. That can take several minutes. Later starts take about a minute."
+        "about 6 GB. That can take several minutes. Later starts take about half a minute."
     )
     HOSTED_KEY_TEXT = (
         "Paste your Steelman API key. It goes to the Dexter-1 MCP and the Windows Credential Manager, not to Claude."

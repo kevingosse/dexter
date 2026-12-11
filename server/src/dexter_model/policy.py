@@ -17,6 +17,7 @@ from lerobot.configs.types import FeatureType, NormalizationMode, PolicyFeature
 from lerobot.policies.pretrained import PreTrainedPolicy
 from lerobot.utils.constants import ACTION, OBS_STATE
 from safetensors.torch import load_file as load_safetensors
+from transformers.initialization import no_init_weights
 
 from dexter_model.config import (
     BATCH_NDIM,
@@ -710,9 +711,15 @@ class GuiVLAPolicy(PreTrainedPolicy):
 
     @classmethod
     def from_pretrained(cls, pretrained_name_or_path, *, config=None, **kwargs):
+        """Builds the model without initialising its weights, which took a minute on CUDA, then loads them.
+
+        Skipping it leaves nothing unset: _load_as_safetensor refuses a checkpoint that lacks any weight
+        of the model, and the backbone ties no weights that init would have tied.
+        """
         if config is None:
             config = GuiVLAConfig.from_pretrained(Path(pretrained_name_or_path))
-        return super().from_pretrained(pretrained_name_or_path, config=config, **kwargs)
+        with no_init_weights():
+            return super().from_pretrained(pretrained_name_or_path, config=config, **kwargs)
 
     @classmethod
     def _load_as_safetensor(
