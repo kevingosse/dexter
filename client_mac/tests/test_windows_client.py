@@ -1,5 +1,7 @@
 import ctypes
+import subprocess
 import sys
+import time
 from ctypes import wintypes
 
 import pytest
@@ -118,3 +120,76 @@ def test_the_local_server_runs_on_cuda(monkeypatch):
     command = setup.server_command("E:/dexter/server", CUDA_DEVICE)
     assert command[0] == "C:/uv.exe"
     assert command[-2:] == ["--device", CUDA_DEVICE]
+
+
+SYNCHRONIZE = 0x00100000
+WAIT_OBJECT_0 = 0
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+kernel32.WaitForSingleObject.restype = wintypes.DWORD
+kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+SPAWNER = (
+    "import subprocess, sys, time\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "print(child.pid, flush=True)\n"
+    "time.sleep(60)\n"
+)
+MCP = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "from dexter_client.setup import LocalServer\n"
+    "server = LocalServer([sys.executable, '-c', sys.argv[2]], Path(sys.argv[1]))\n"
+    "server.start()\n"
+    "print(server.process.pid, flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+def ended(pid: int, within_s: float) -> bool:
+    handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+    if not handle:
+        return True
+    try:
+        return kernel32.WaitForSingleObject(handle, round(within_s * 1000)) == WAIT_OBJECT_0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def started_child(logs, within_s: float = 20.0) -> int:
+    deadline = time.monotonic() + within_s
+    while time.monotonic() < deadline:
+        for log in logs.glob("dexter-server-*.log"):
+            text = log.read_text().strip()
+            if text:
+                return int(text.splitlines()[0])
+        time.sleep(0.05)
+    raise AssertionError(f"the server stand-in named no child within {within_s:g} s")
+
+
+def test_closing_the_local_server_ends_every_process_it_started(tmp_path):
+    server = setup.LocalServer([sys.executable, "-c", SPAWNER], tmp_path)
+    server.start()
+    child = started_child(tmp_path)
+    assert not ended(child, 0)
+    server.close()
+    assert server.process.poll() is not None
+    assert ended(child, 5)
+    assert server.job is None
+
+
+def test_killing_the_mcp_ends_the_local_server_and_every_process_it_started(tmp_path):
+    mcp = subprocess.Popen([sys.executable, "-c", MCP, str(tmp_path), SPAWNER], stdout=subprocess.PIPE, text=True)
+    try:
+        server = int(mcp.stdout.readline())
+        child = started_child(tmp_path)
+        assert not ended(server, 0)
+        assert not ended(child, 0)
+    finally:
+        mcp.kill()
+        mcp.wait()
+        mcp.stdout.close()
+    assert ended(server, 5)
+    assert ended(child, 5)

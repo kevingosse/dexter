@@ -1,6 +1,8 @@
-"""The Windows side of the Dexter-1 client: act's own mouse input, and the watch on the user's mouse."""
+"""The Windows side of the Dexter-1 client: act's own mouse input, the watch on the user's mouse, and the job
+that ends the local server with this process."""
 
 import ctypes
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -119,3 +121,86 @@ class WindowsUserMouse:
             self.thread.join(STOP_JOIN_S)
             if self.thread.is_alive():
                 raise RuntimeError(f"the mouse watch did not stop within {STOP_JOIN_S:g} s")
+
+
+class KillOnCloseJob:
+    """A job object that ends every process in it when its last handle closes.
+
+    Only this process holds a handle, so what runs in the job ends with this process, even when this process is
+    killed. A process joins the job before it runs, so every process it starts is in the job too.
+    """
+
+    def __init__(self) -> None:
+        handle = win32.kernel32.CreateJobObjectW(None, None)
+        if not handle:
+            raise win32.last_error("CreateJobObjectW")
+        self.handle: int | None = handle
+        limits = win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        limits.BasicLimitInformation.LimitFlags = win32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not win32.kernel32.SetInformationJobObject(
+            handle, win32.JobObjectExtendedLimitInformation, ctypes.byref(limits), ctypes.sizeof(limits)
+        ):
+            error = win32.last_error("SetInformationJobObject")
+            self.close()
+            raise error
+
+    def popen(self, command: list[str], creationflags: int = 0, **options) -> subprocess.Popen:
+        process = subprocess.Popen(command, creationflags=creationflags | win32.CREATE_SUSPENDED, **options)
+        try:
+            self.assign(process.pid)
+            resume_threads(process.pid)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        return process
+
+    def assign(self, pid: int) -> None:
+        process = win32.kernel32.OpenProcess(win32.PROCESS_SET_QUOTA | win32.PROCESS_TERMINATE, False, pid)
+        if not process:
+            raise win32.last_error("OpenProcess")
+        try:
+            if not win32.kernel32.AssignProcessToJobObject(self.handle, process):
+                raise win32.last_error("AssignProcessToJobObject")
+        finally:
+            win32.kernel32.CloseHandle(process)
+
+    def terminate(self) -> None:
+        if not win32.kernel32.TerminateJobObject(self.handle, 1):
+            raise win32.last_error("TerminateJobObject")
+
+    def close(self) -> None:
+        handle, self.handle = self.handle, None
+        if handle:
+            win32.kernel32.CloseHandle(handle)
+
+
+def resume_threads(pid: int) -> None:
+    """Resumes a process started suspended. Its one thread is found by a snapshot, as Popen keeps no thread handle."""
+    snapshot = win32.kernel32.CreateToolhelp32Snapshot(win32.TH32CS_SNAPTHREAD, 0)
+    if snapshot in (None, win32.INVALID_HANDLE_VALUE):
+        raise win32.last_error("CreateToolhelp32Snapshot")
+    resumed = 0
+    try:
+        entry = win32.THREADENTRY32(dwSize=ctypes.sizeof(win32.THREADENTRY32))
+        found = win32.kernel32.Thread32First(snapshot, ctypes.byref(entry))
+        while found:
+            if entry.th32OwnerProcessID == pid:
+                resume_thread(entry.th32ThreadID)
+                resumed += 1
+            found = win32.kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+    finally:
+        win32.kernel32.CloseHandle(snapshot)
+    if not resumed:
+        raise RuntimeError(f"process {pid} has no thread to resume")
+
+
+def resume_thread(thread_id: int) -> None:
+    thread = win32.kernel32.OpenThread(win32.THREAD_SUSPEND_RESUME, False, thread_id)
+    if not thread:
+        raise win32.last_error("OpenThread")
+    try:
+        if win32.kernel32.ResumeThread(thread) == win32.RESUME_FAILED:
+            raise win32.last_error("ResumeThread")
+    finally:
+        win32.kernel32.CloseHandle(thread)

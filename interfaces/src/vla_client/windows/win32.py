@@ -59,6 +59,16 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 MAX_PATH_CHARS = 32768
 CLASS_NAME_CHARS = 256
 
+JobObjectExtendedLimitInformation = 9
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+CREATE_SUSPENDED = 0x00000004
+PROCESS_TERMINATE = 0x0001
+PROCESS_SET_QUOTA = 0x0100
+THREAD_SUSPEND_RESUME = 0x0002
+TH32CS_SNAPTHREAD = 0x00000004
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+RESUME_FAILED = 0xFFFFFFFF
+
 WH_MOUSE_LL = 14
 HC_ACTION = 0
 LLMHF_INJECTED = 0x1
@@ -119,6 +129,57 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
     )
 
 
+class IO_COUNTERS(ctypes.Structure):
+    _fields_ = tuple(
+        (name, ctypes.c_ulonglong)
+        for name in (
+            "ReadOperationCount",
+            "WriteOperationCount",
+            "OtherOperationCount",
+            "ReadTransferCount",
+            "WriteTransferCount",
+            "OtherTransferCount",
+        )
+    )
+
+
+class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = (
+        ("PerProcessUserTimeLimit", wintypes.LARGE_INTEGER),
+        ("PerJobUserTimeLimit", wintypes.LARGE_INTEGER),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ULONG_PTR),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    )
+
+
+class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = (
+        ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+        ("IoInfo", IO_COUNTERS),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    )
+
+
+class THREADENTRY32(ctypes.Structure):
+    _fields_ = (
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ThreadID", wintypes.DWORD),
+        ("th32OwnerProcessID", wintypes.DWORD),
+        ("tpBasePri", wintypes.LONG),
+        ("tpDeltaPri", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+    )
+
+
 MONITORENUMPROC = ctypes.WINFUNCTYPE(
     wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
 )
@@ -143,6 +204,7 @@ declare(user32.SetCursorPos, wintypes.BOOL, ctypes.c_int, ctypes.c_int)
 declare(user32.SystemParametersInfoW, wintypes.BOOL, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT)
 declare(user32.GetWindowRect, wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT))
 declare(user32.SendInput, wintypes.UINT, wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+declare(user32.MapVirtualKeyW, wintypes.UINT, wintypes.UINT, wintypes.UINT)
 declare(user32.EnumWindows, wintypes.BOOL, WNDENUMPROC, wintypes.LPARAM)
 declare(user32.IsWindowVisible, wintypes.BOOL, wintypes.HWND)
 declare(user32.IsIconic, wintypes.BOOL, wintypes.HWND)
@@ -155,6 +217,15 @@ declare(dwmapi.DwmGetWindowAttribute, HRESULT, wintypes.HWND, wintypes.DWORD, ct
 declare(kernel32.OpenProcess, wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
 declare(kernel32.QueryFullProcessImageNameW, wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
 declare(kernel32.CloseHandle, wintypes.BOOL, wintypes.HANDLE)
+declare(kernel32.CreateJobObjectW, wintypes.HANDLE, ctypes.c_void_p, wintypes.LPCWSTR)
+declare(kernel32.SetInformationJobObject, wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+declare(kernel32.AssignProcessToJobObject, wintypes.BOOL, wintypes.HANDLE, wintypes.HANDLE)
+declare(kernel32.TerminateJobObject, wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+declare(kernel32.CreateToolhelp32Snapshot, wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD)
+declare(kernel32.Thread32First, wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(THREADENTRY32))
+declare(kernel32.Thread32Next, wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(THREADENTRY32))
+declare(kernel32.OpenThread, wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+declare(kernel32.ResumeThread, wintypes.DWORD, wintypes.HANDLE)
 declare(kernel32.GetCurrentThreadId, wintypes.DWORD)
 declare(kernel32.GetModuleHandleW, wintypes.HMODULE, wintypes.LPCWSTR)
 declare(user32.SetWindowsHookExW, wintypes.HHOOK, ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
@@ -168,7 +239,6 @@ declare(user32.PostThreadMessageW, wintypes.BOOL, wintypes.DWORD, wintypes.UINT,
 def last_error(what: str) -> OSError:
     error = ctypes.get_last_error()
     return OSError(error, f"{what} failed: {ctypes.FormatError(error).strip()}")
-declare(user32.MapVirtualKeyW, wintypes.UINT, wintypes.UINT, wintypes.UINT)
 
 
 def send_inputs(inputs: Sequence[INPUT]) -> None:

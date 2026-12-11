@@ -4,6 +4,7 @@ import platform
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,7 +33,6 @@ from dexter_client.config import (
     SERVER_SOURCE,
     SETUP_FILE,
     STOP_WITHIN_S,
-    TASKKILL,
     THIS_COMPUTER,
     THIS_COMPUTER_TITLE,
     USAGE_FILE,
@@ -46,6 +46,9 @@ from vla_client.session import (
     ProbeResult,
     probe_server,
 )
+
+if sys.platform == "win32":
+    from dexter_client.windows import KillOnCloseJob
 
 Probe = Callable[[str, str | None], ProbeResult]
 
@@ -208,6 +211,7 @@ class LocalServer:
         self.url = url
         self.process: subprocess.Popen | None = None
         self.log_path: Path | None = None
+        self.job: KillOnCloseJob | None = None
 
     def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> None:
         if self.process is None and self.probe(self.url, None).found:
@@ -221,13 +225,7 @@ class LocalServer:
         self.log_path = self.logs / f"dexter-server-{stamp()}.log"
         with open(self.log_path, "wb") as out:
             if ON_WINDOWS:
-                self.process = subprocess.Popen(
-                    self.command,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
-                )
+                self.start_in_job(out)
             else:
                 self.process = subprocess.Popen(
                     self.command,
@@ -236,6 +234,23 @@ class LocalServer:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
+
+    def start_in_job(self, out) -> None:
+        """Starts uv in a job that ends it, and the server it starts, when the MCP ends, even if the MCP is killed."""
+        self.end_job()
+        job = KillOnCloseJob()
+        try:
+            self.process = job.popen(
+                self.command,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+            )
+        except BaseException:
+            job.close()
+            raise
+        self.job = job
 
     def wait_ready(self, within_s: float, on_wait: Callable[[float], None]) -> None:
         assert self.process is not None
@@ -258,10 +273,10 @@ class LocalServer:
             time.sleep(LOCAL_SERVER_POLL_S)
 
     def close(self) -> None:
-        if self.process is None or self.process.poll() is not None:
-            return
         if ON_WINDOWS:
-            self.close_tree()
+            self.end_job()
+            return
+        if self.process is None or self.process.poll() is not None:
             return
         os.killpg(self.process.pid, signal.SIGTERM)
         try:
@@ -270,17 +285,14 @@ class LocalServer:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait()
 
-    def close_tree(self) -> None:
-        """Ends uv and the server it started. The server holds no state worth a graceful stop."""
-        assert self.process is not None
-        subprocess.run(
-            [TASKKILL, "/T", "/F", "/PID", str(self.process.pid)],
-            capture_output=True,
-            check=False,
-            timeout=STOP_WITHIN_S,
-        )
+    def end_job(self) -> None:
+        """Ends uv and every process it started, even one that outlived uv. The server holds no state worth a graceful stop."""
+        job, self.job = self.job, None
+        if job is None:
+            return
         try:
-            self.process.wait(STOP_WITHIN_S)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+            job.terminate()
+            if self.process is not None:
+                self.process.wait(STOP_WITHIN_S)
+        finally:
+            job.close()
