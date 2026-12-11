@@ -30,7 +30,6 @@ from vla_client.config import (
     STREAM_FPS,
     WGC_FIRST_FRAME_TIMEOUT_S,
 )
-from vla_client.keyboard import Keyboard
 from vla_client.screen import (
     JPEG_QUALITY,
     CaptureLost,
@@ -47,6 +46,7 @@ from vla_client.screen import (
     sizeable,
 )
 from vla_client.windows import win32
+from vla_client.windows.keyboard import Keyboard
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
@@ -233,13 +233,6 @@ def wheel_input(ticks: int, lines_per_notch: int) -> win32.INPUT:
     return mouse_input(win32.MOUSEEVENTF_WHEEL, data=round(ticks * win32.WHEEL_DELTA / lines_per_notch))
 
 
-def send_inputs(inputs: Sequence[win32.INPUT]) -> None:
-    batch = (win32.INPUT * len(inputs))(*inputs)
-    sent = win32.user32.SendInput(len(inputs), batch, ctypes.sizeof(win32.INPUT))
-    if sent != len(inputs):
-        raise win32.last_error(f"SendInput sent {sent} of {len(inputs)} events and")
-
-
 def wheel_lines() -> int:
     lines = ctypes.c_uint()
     if not win32.user32.SystemParametersInfoW(win32.SPI_GETWHEELSCROLLLINES, 0, ctypes.byref(lines), 0):
@@ -261,7 +254,7 @@ class Pointer:
     def __init__(
         self,
         layout: Callable[[], Layout] = read_layout,
-        send: Callable[[Sequence[win32.INPUT]], None] = send_inputs,
+        send: Callable[[Sequence[win32.INPUT]], None] = win32.send_inputs,
         lines_per_notch: Callable[[], int] = wheel_lines,
     ) -> None:
         self.layout = layout

@@ -5,6 +5,7 @@ import sys
 import numpy as np
 import pytest
 from PIL import Image
+from pynput.keyboard import Key, KeyCode
 
 if sys.platform != "win32":
     pytest.skip("the Windows desktop runs on Windows", allow_module_level=True)
@@ -22,6 +23,7 @@ from vla_client.windows import (
     to_point_pixels,
     win32,
 )
+from vla_client.windows.keyboard import Keyboard, character_inputs, resolve_key
 from vla_protocol import Rect
 
 SCALES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0)
@@ -144,6 +146,80 @@ def test_the_desktop_sends_button_edges_and_releases_what_it_holds():
     assert sent.batches[-1][0][2:4] == sent.batches[-2][0][2:4]
     assert keys.released == 1
     assert desktop.display_rects() == LAYOUT.displays
+
+
+UNICODE, KEYUP = win32.KEYEVENTF_UNICODE, win32.KEYEVENTF_KEYUP
+
+
+class SentKeys:
+    def __init__(self, fail_at: int | None = None) -> None:
+        self.batches: list[list[tuple[int, int, int]]] = []
+        self.fail_at = fail_at
+
+    def __call__(self, inputs) -> None:
+        if len(self.batches) == self.fail_at:
+            raise OSError(5, "SendInput failed")
+        assert all(e.type == win32.INPUT_KEYBOARD for e in inputs)
+        assert all(e.union.ki.dwExtraInfo == INJECTED_MARKER for e in inputs)
+        self.batches.append([(e.union.ki.wVk, e.union.ki.wScan, e.union.ki.dwFlags) for e in inputs])
+
+
+class PressedKeys:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, object]] = []
+
+    def press(self, key) -> None:
+        self.events.append(("press", key))
+
+    def release(self, key) -> None:
+        self.events.append(("release", key))
+
+
+def test_text_goes_in_as_characters_not_as_keys_of_some_layout():
+    sent = SentKeys()
+    Keyboard(PressedKeys(), sent).type_text("a1&\u00e9 A")
+    assert sent.batches == [[(0, ord(c), UNICODE), (0, ord(c), UNICODE | KEYUP)] for c in "a1&\u00e9 A"]
+
+
+def test_a_character_beyond_the_basic_plane_is_both_surrogates_pressed_then_released():
+    events = [(e.union.ki.wVk, e.union.ki.wScan, e.union.ki.dwFlags) for e in character_inputs("\U0001F600")]
+    assert events == [(0, 0xD83D, UNICODE), (0, 0xDE00, UNICODE), (0, 0xD83D, UNICODE | KEYUP), (0, 0xDE00, UNICODE | KEYUP)]
+
+
+def test_line_breaks_and_tabs_are_the_enter_and_tab_keys():
+    sent = SentKeys()
+    Keyboard(PressedKeys(), sent).type_text("a\r\nb\rc\td")
+    assert [batch[0][0] for batch in sent.batches] == [0, win32.VK_RETURN, 0, win32.VK_RETURN, 0, win32.VK_TAB, 0]
+    (vk, scan, down), (_, up_scan, up) = sent.batches[1]
+    assert scan == up_scan != 0
+    assert (down, up) == (0, KEYUP)
+
+
+def test_a_failed_send_says_how_much_was_typed():
+    with pytest.raises(OSError, match="cannot type 'c' at position 2; the 2 characters before it were typed"):
+        Keyboard(PressedKeys(), SentKeys(fail_at=2)).type_text("abcd")
+
+
+@pytest.mark.parametrize(("name", "vk"), [("a", 0x41), ("A", 0x41), ("1", 0x31), ("/", 0xBF), (";", 0xBA), ("=", 0xBB)])
+def test_a_character_in_a_shortcut_is_its_us_key_in_every_layout(name, vk):
+    assert resolve_key(name) == KeyCode.from_vk(vk)
+
+
+def test_named_keys_and_other_characters_resolve_as_pynput_does():
+    assert resolve_key("ctrl") == Key.ctrl
+    assert resolve_key("\u00e9") == KeyCode.from_char("\u00e9")
+    with pytest.raises(ValueError, match="unknown key"):
+        resolve_key("hyper")
+
+
+def test_a_shortcut_presses_in_order_and_releases_in_reverse():
+    keys = PressedKeys()
+    Keyboard(keys, SentKeys()).press_keys(["ctrl", "shift", "t"])
+    t = KeyCode.from_vk(0x54)
+    assert keys.events == [
+        ("press", Key.ctrl), ("press", Key.shift), ("press", t),
+        ("release", t), ("release", Key.shift), ("release", Key.ctrl),
+    ]  # fmt: skip
 
 
 def padded_bgra(width: int, height: int, bgr: tuple[int, int, int], pad: int = 16) -> np.ndarray:

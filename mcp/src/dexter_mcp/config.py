@@ -225,5 +225,6 @@ if ON_WINDOWS:
     )
     KEYS_DESCRIPTION = (
         f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
-        "cmd is the Windows key."
+        "cmd is the Windows key. A letter, digit or unshifted punctuation mark names its key on a US keyboard, "
+        "whatever the keyboard layout."
     )

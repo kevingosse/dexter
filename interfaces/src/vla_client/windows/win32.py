@@ -6,6 +6,7 @@ change the ctypes.windll functions other libraries, such as pynput, declare thei
 """
 
 import ctypes
+from collections.abc import Sequence
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -29,6 +30,12 @@ SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
 INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+MAPVK_VK_TO_VSC = 0
+VK_TAB = 0x09
+VK_RETURN = 0x0D
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -161,3 +168,11 @@ declare(user32.PostThreadMessageW, wintypes.BOOL, wintypes.DWORD, wintypes.UINT,
 def last_error(what: str) -> OSError:
     error = ctypes.get_last_error()
     return OSError(error, f"{what} failed: {ctypes.FormatError(error).strip()}")
+declare(user32.MapVirtualKeyW, wintypes.UINT, wintypes.UINT, wintypes.UINT)
+
+
+def send_inputs(inputs: Sequence[INPUT]) -> None:
+    batch = (INPUT * len(inputs))(*inputs)
+    sent = user32.SendInput(len(inputs), batch, ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        raise last_error(f"SendInput sent {sent} of {len(inputs)} events and")
