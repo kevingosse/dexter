@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import shutil
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -98,9 +100,19 @@ def loadable_checkpoint(model_dir: Path) -> Iterator[Path]:
         pretrained.mkdir()
         for file in PRETRAINED_FILES:
             if file != CONFIG_FILE:
-                (pretrained / file).symlink_to((source / file).resolve())
+                link_or_copy((source / file).resolve(), pretrained / file)
         (pretrained / CONFIG_FILE).write_text(json.dumps(config))
         yield Path(scratch)
+
+
+def link_or_copy(target: Path, link: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except OSError:
+        try:
+            os.link(target, link)
+        except OSError:
+            shutil.copyfile(target, link)
 
 
 class ServedSizes:

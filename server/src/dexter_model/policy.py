@@ -588,9 +588,9 @@ class GuiVLAConfig(AuxiliaryHeadFields, VisionFields, PreTrainedConfig):
         raw = json.loads((Path(pretrained_name_or_path) / "config.json").read_text())
         known = {item.name for item in fields(cls)}
         kept = {key: value for key, value in raw.items() if key in known}
-        with tempfile.NamedTemporaryFile("w+", suffix=".json") as f:
+        with tempfile.NamedTemporaryFile("w+", suffix=".json", delete_on_close=False) as f:
             json.dump(kept, f)
-            f.flush()
+            f.close()
             with draccus.config_type("json"):
                 config = draccus.parse(cls, f.name, args=[])
         config.use_amp = False

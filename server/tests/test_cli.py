@@ -94,7 +94,7 @@ def test_only_the_mlx_runner_and_its_launcher_import_mlx(package):
     offenders = {
         name: roots
         for path in files
-        if (name := str(path.relative_to(SRC_DIR))) not in MLX_IMPORTERS
+        if (name := path.relative_to(SRC_DIR).as_posix()) not in MLX_IMPORTERS
         and (roots := sorted(imported_roots(path) & set(MLX_SIDE)))
     }
     assert offenders == {}
