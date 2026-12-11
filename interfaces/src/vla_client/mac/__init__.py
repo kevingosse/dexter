@@ -15,7 +15,6 @@ from typing import IO, BinaryIO
 import mss
 import numpy as np
 import Quartz
-from pynput import keyboard
 from pynput.keyboard import Controller as KeyboardController
 
 from vla_client.config import (
@@ -36,6 +35,8 @@ from vla_client.config import (
     STOP_TIMEOUT_S,
     STREAM_FPS,
 )
+from vla_client.keyboard import PynputKey, resolve_keys
+from vla_client.keyboard import resolve_key as resolve_key
 from vla_client.screen import (
     JPEG_QUALITY,
     CaptureLost,
@@ -53,22 +54,6 @@ from vla_client.screen import (
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
-
-PynputKey = keyboard.Key | keyboard.KeyCode
-
-
-def resolve_key(name: str) -> PynputKey:
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
-    if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
-    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
-
-
-def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
-    if not names:
-        raise ValueError("no keys given")
-    return [resolve_key(name) for name in names]
 
 
 def monitor_rect(monitor: dict) -> Rect:

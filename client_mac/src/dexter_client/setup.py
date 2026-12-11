@@ -1,6 +1,7 @@
 import json
 import os
 import platform
+import shutil
 import signal
 import subprocess
 import time
@@ -14,6 +15,7 @@ import keyring
 
 from dexter_client.config import (
     API_SCHEME,
+    CUDA_DEVICE,
     DEFAULT_OWN_URL,
     KEYCHAIN_ACCOUNT,
     KEYCHAIN_SERVICE,
@@ -22,12 +24,17 @@ from dexter_client.config import (
     LOCAL_SERVER_POLL_S,
     MLX_DEVICE,
     MLX_MIN_MACOS,
+    NVIDIA_SMI,
+    ON_WINDOWS,
     RUNS_HERE,
     SELF_HOSTED_SCHEMES,
     SERVER_PYTHON,
     SERVER_SOURCE,
     SETUP_FILE,
     STOP_WITHIN_S,
+    TASKKILL,
+    THIS_COMPUTER,
+    THIS_COMPUTER_TITLE,
     USAGE_FILE,
     UV_VARIABLE,
 )
@@ -145,15 +152,23 @@ def runs_mlx() -> bool:
     return int(platform.mac_ver()[0].split(".")[0]) >= MLX_MIN_MACOS
 
 
+def local_device() -> str | None:
+    if runs_mlx():
+        return MLX_DEVICE
+    if ON_WINDOWS and shutil.which(NVIDIA_SMI) is not None:
+        return CUDA_DEVICE
+    return None
+
+
 def server_source(version: str) -> str:
     return SERVER_SOURCE.format(version=version)
 
 
-def server_command(source: str) -> list[str]:
+def server_command(source: str, device: str = MLX_DEVICE) -> list[str]:
     uv = os.environ.get(UV_VARIABLE)
     if uv is None:
         raise LocalServerError(
-            "This Mac needs the MCP to run under uv, which names itself in the UV variable. "
+            f"{THIS_COMPUTER_TITLE} needs the MCP to run under uv, which names itself in the UV variable. "
             "Install the plugin, or start the MCP with uvx as the README shows."
         )
     return [
@@ -171,7 +186,7 @@ def server_command(source: str) -> list[str]:
         "--port",
         str(LOCAL_PORT),
         "--device",
-        MLX_DEVICE,
+        device,
     ]
 
 
@@ -205,13 +220,22 @@ class LocalServer:
         self.logs.mkdir(parents=True, exist_ok=True)
         self.log_path = self.logs / f"dexter-server-{stamp()}.log"
         with open(self.log_path, "wb") as out:
-            self.process = subprocess.Popen(
-                self.command,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            if ON_WINDOWS:
+                self.process = subprocess.Popen(
+                    self.command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+                )
+            else:
+                self.process = subprocess.Popen(
+                    self.command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
 
     def wait_ready(self, within_s: float, on_wait: Callable[[float], None]) -> None:
         assert self.process is not None
@@ -220,7 +244,7 @@ class LocalServer:
             code = self.process.poll()
             if code is not None:
                 raise LocalServerError(
-                    f"The Dexter-1 server on this Mac stopped with code {code}. Its log is {self.log_path}."
+                    f"The Dexter-1 server on {THIS_COMPUTER} stopped with code {code}. Its log is {self.log_path}."
                 )
             if self.probe(self.url, None).found:
                 return
@@ -228,7 +252,7 @@ class LocalServer:
             if waited > within_s:
                 self.close()
                 raise LocalServerError(
-                    f"The Dexter-1 server on this Mac did not answer within {within_s:.0f} s. Its log is {self.log_path}."
+                    f"The Dexter-1 server on {THIS_COMPUTER} did not answer within {within_s:.0f} s. Its log is {self.log_path}."
                 )
             on_wait(waited)
             time.sleep(LOCAL_SERVER_POLL_S)
@@ -236,9 +260,27 @@ class LocalServer:
     def close(self) -> None:
         if self.process is None or self.process.poll() is not None:
             return
+        if ON_WINDOWS:
+            self.close_tree()
+            return
         os.killpg(self.process.pid, signal.SIGTERM)
         try:
             self.process.wait(STOP_WITHIN_S)
         except subprocess.TimeoutExpired:
             os.killpg(self.process.pid, signal.SIGKILL)
+            self.process.wait()
+
+    def close_tree(self) -> None:
+        """Ends uv and the server it started. The server holds no state worth a graceful stop."""
+        assert self.process is not None
+        subprocess.run(
+            [TASKKILL, "/T", "/F", "/PID", str(self.process.pid)],
+            capture_output=True,
+            check=False,
+            timeout=STOP_WITHIN_S,
+        )
+        try:
+            self.process.wait(STOP_WITHIN_S)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
             self.process.wait()

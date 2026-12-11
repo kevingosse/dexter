@@ -28,8 +28,10 @@ from interfaces.tests.fakes import (
     release_after_first_image,
     wait_until,
 )
-from vla_client import mac as child_capture
-from vla_client.mac import NO_FRAME_HELD, ChildCapture
+ON_MAC = sys.platform == "darwin"
+if ON_MAC:
+    from vla_client import mac as child_capture
+    from vla_client.mac import NO_FRAME_HELD, ChildCapture
 from vla_client.screen import (
     JPEG_QUALITY,
     SILENT_FRAME_INTERVALS,
@@ -132,8 +134,13 @@ def test_a_source_that_has_jpeg_reaches_the_server_as_it_is():
     assert {DISPLAY} <= set(source.rects)
 
 
+MAC_ONLY = pytest.mark.skipif(not ON_MAC, reason="the capture child, its pipes and ScreenCaptureKit are macOS only")
+
+
 @pytest.fixture(autouse=True)
 def fake_child(monkeypatch, tmp_path):
+    if not ON_MAC:
+        return tmp_path / "starts"
     monkeypatch.setattr(child_capture, "CHILD_MODULE", "fake_capture_child")
     monkeypatch.setattr(child_capture, "START_WAITS_S", (0.0, 0.01, 0.01, 0.01, 0.01))
     monkeypatch.setattr(child_capture, "START_JITTER_S", 0.0)
@@ -142,7 +149,7 @@ def fake_child(monkeypatch, tmp_path):
     return tmp_path / "starts"
 
 
-def _capture(monkeypatch, mode: FakeMode, failing_starts: str = "") -> ChildCapture:
+def _capture(monkeypatch, mode: FakeMode, failing_starts: str = "") -> "ChildCapture":
     monkeypatch.setenv(MODE_VARIABLE, mode.value)
     monkeypatch.setenv(FAILING_STARTS_VARIABLE, failing_starts)
     return ChildCapture(child_capture.STREAM_FPS)
@@ -156,6 +163,7 @@ def started(monkeypatch):
     stream.stop()
 
 
+@MAC_ONLY
 def test_the_newest_frame_comes_from_the_child_and_an_unchanged_screen_is_reused(started):
     frame = started.latest()
     assert np.array_equal(frame.pixels, screen(1))
@@ -170,6 +178,7 @@ def test_the_newest_frame_comes_from_the_child_and_an_unchanged_screen_is_reused
     assert slot.get().number > NO_FRAME_HELD
 
 
+@MAC_ONLY
 def test_a_child_that_only_sends_broken_frames_loses_the_capture_after_every_start_failed(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.BROKEN_FRAME)
     with pytest.raises(CaptureLost, match="screen capture lost: 5 capture children failed to start within 30 s, the last with: .*broken frame"):
@@ -180,6 +189,7 @@ def test_a_child_that_only_sends_broken_frames_loses_the_capture_after_every_sta
     assert stream.child is None
 
 
+@MAC_ONLY
 def test_a_stream_macos_ends_is_restarted_every_time_with_the_new_childs_frame(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.ENDED_BY_SYSTEM_ON_SECOND_READ)
     stream.start(CHILD_DISPLAY)
@@ -195,6 +205,7 @@ def test_a_stream_macos_ends_is_restarted_every_time_with_the_new_childs_frame(m
     assert "macOS ended it" in restarts[0].reason
 
 
+@MAC_ONLY
 def test_a_child_that_fails_for_another_reason_is_restarted_and_the_note_says_why(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.FAIL_ON_SECOND_READ)
     stream.start(CHILD_DISPLAY)
@@ -207,6 +218,7 @@ def test_a_child_that_fails_for_another_reason_is_restarted_and_the_note_says_wh
     assert "display went away" in restart.shown()
 
 
+@MAC_ONLY
 def test_a_first_start_that_gets_no_frame_is_tried_again(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.OK, failing_starts="1,2")
     stream.start(CHILD_DISPLAY)
@@ -218,6 +230,7 @@ def test_a_first_start_that_gets_no_frame_is_tried_again(monkeypatch, fake_child
     assert fake_child.read_text() == "3"
 
 
+@MAC_ONLY
 def test_a_restart_that_gets_no_frame_is_tried_again(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.ENDED_BY_SYSTEM_ON_SECOND_READ, failing_starts="2")
     stream.start(CHILD_DISPLAY)
@@ -227,6 +240,7 @@ def test_a_restart_that_gets_no_frame_is_tried_again(monkeypatch, fake_child):
     assert len(stream.restarts()) == 1
 
 
+@MAC_ONLY
 def test_a_restart_whose_every_start_fails_loses_the_capture_and_says_why(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.FAIL_ON_SECOND_READ, failing_starts="2,3,4,5,6")
     stream.start(CHILD_DISPLAY)
@@ -242,6 +256,7 @@ def test_a_restart_whose_every_start_fails_loses_the_capture_and_says_why(monkey
     assert stream.restarts() == ()
 
 
+@MAC_ONLY
 def test_a_start_that_hangs_ends_at_the_incident_budget(monkeypatch, fake_child):
     monkeypatch.setattr(child_capture, "START_BUDGET_S", 1.0)
     monkeypatch.setattr(child_capture, "CHILD_MODULE", "fake_capture_hang")
@@ -255,6 +270,7 @@ def test_a_start_that_hangs_ends_at_the_incident_budget(monkeypatch, fake_child)
     stream.stop()
 
 
+@MAC_ONLY
 def test_screen_recording_off_loses_the_capture_at_once(monkeypatch, fake_child):
     stream = _capture(monkeypatch, FakeMode.RECORDING_OFF_AFTER_FIRST_START)
     stream.start(CHILD_DISPLAY)
@@ -264,6 +280,7 @@ def test_screen_recording_off_loses_the_capture_at_once(monkeypatch, fake_child)
     assert fake_child.read_text() == "2"
 
 
+@MAC_ONLY
 def test_stop_is_idempotent_and_the_stream_can_start_again(started):
     child = started.child.process
     with pytest.raises(RuntimeError, match="already started"):
@@ -277,6 +294,7 @@ def test_stop_is_idempotent_and_the_stream_can_start_again(started):
     assert started.latest().number == 1
 
 
+@MAC_ONLY
 def test_the_parent_module_never_loads_screencapturekit():
     probe = textwrap.dedent("""
         import sys

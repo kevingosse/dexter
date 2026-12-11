@@ -1,17 +1,20 @@
+import sys
 import time
 from collections.abc import Callable
 from typing import Literal, Protocol
 
-import Quartz
-
 from dexter_client.config import DRAG_HOLD_S, DRAG_STEP_S, DRAG_STEPS, MAX_CLICK_COUNT
 from vla_client.screen import ScreenPoint
 
+if sys.platform == "darwin":
+    import Quartz
+
+    BUTTON_EVENTS = {
+        "left": (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft),
+        "right": (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight),
+    }
+
 ButtonName = Literal["left", "right"]
-BUTTON_EVENTS = {
-    "left": (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft),
-    "right": (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight),
-}
 
 
 class RawMouse(Protocol):

@@ -6,21 +6,23 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from ApplicationServices import (
-    AXIsProcessTrusted,
-    AXIsProcessTrustedWithOptions,
-    kAXTrustedCheckOptionPrompt,
-)
-from Quartz import CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess
-
 from dexter_client.config import (
     APP_SUFFIX,
     NO_RESTART_TEXT,
+    ON_WINDOWS,
     PROBE_MODULE,
     PS_TIMEOUT_S,
     PYOBJC_IMPORT_AND_EXIT_S,
     RECONNECT_TEXT,
 )
+
+if sys.platform == "darwin":
+    from ApplicationServices import (
+        AXIsProcessTrusted,
+        AXIsProcessTrustedWithOptions,
+        kAXTrustedCheckOptionPrompt,
+    )
+    from Quartz import CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +114,34 @@ class MacPermissions:
     def require_trusted_here(self) -> None:
         if not AXIsProcessTrusted():
             raise PermissionMissing(RECONNECT_TEXT)
+
+
+class WindowsPermissions:
+    """Windows asks no consent for screen capture or input, so nothing is ever missing.
+
+    What Windows does refuse cannot be granted from here: input to windows of an app that runs as administrator
+    while this MCP does not, and the secure desktop that shows UAC prompts and the lock screen.
+    """
+
+    def missing(self) -> list[Permission]:
+        return []
+
+    def request(self, permission: Permission) -> None:
+        raise RuntimeError(f"Windows has no {permission.value} permission to request")
+
+    def open_pane(self, permission: Permission) -> None:
+        raise RuntimeError(f"Windows has no {permission.value} permission to open")
+
+    def require_trusted_here(self) -> None:
+        return
+
+
+def default_permissions() -> "MacPermissions | WindowsPermissions":
+    return WindowsPermissions() if ON_WINDOWS else MacPermissions()
+
+
+def find_this_launcher_app(pid: int) -> str | None:
+    return None if ON_WINDOWS else find_launcher_app(pid)
 
 
 def app_target(app: str | None) -> str:

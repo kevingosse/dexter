@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from vla_client.mac import RECORD_HEADER, run_child
+from vla_client.config import RECORD_HEADER
 from vla_client.screen import FrameSlot, ScreenRecordingOff, ScreenStream, StreamEndedBySystem, StreamFrame
 from vla_protocol import Rect
 
@@ -81,6 +81,8 @@ def _broken_frame() -> None:
 
 
 def main() -> None:
+    from vla_client.mac import run_child
+
     mode = FakeMode(os.environ[MODE_VARIABLE])
     if mode is FakeMode.BROKEN_FRAME:
         _broken_frame()

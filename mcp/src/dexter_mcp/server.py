@@ -13,8 +13,8 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.context import RequestContext
 
-from dexter_client.config import LOG_RETENTION_S
-from dexter_client.permissions import MacPermissions, find_launcher_app
+from dexter_client.config import LOG_RETENTION_S, THIS_COMPUTER
+from dexter_client.permissions import default_permissions, find_this_launcher_app
 from dexter_client.session import Backend, KeyStatus, ScreenLock, SessionHost
 from dexter_client.setup import LocalServer, SavedSetup, ServerAddress, Usage
 from dexter_mcp.config import (
@@ -58,11 +58,11 @@ LocalServerFactory = Callable[[], LocalServer]
 
 
 def log_local_wait(waited_s: float) -> None:
-    log.info("Waiting for the Dexter-1 server on this Mac, %.0f s so far", waited_s)
+    log.info("Waiting for the Dexter-1 server on %s, %.0f s so far", THIS_COMPUTER, waited_s)
 
 
 def launcher_app() -> str | None:
-    return find_launcher_app(os.getpid())
+    return find_this_launcher_app(os.getpid())
 
 
 def form_asker(context: RequestContext) -> Ask | None:
@@ -104,7 +104,7 @@ class App:
         self.hosted = False
         self.logs = logs
         self.saved = saved
-        self.permissions = permissions or MacPermissions()
+        self.permissions = permissions or default_permissions()
         self.guide = PermissionGuide(self.permissions, find_app or launcher_app)
         self.setup_note = setup_note
         self.probe = probe

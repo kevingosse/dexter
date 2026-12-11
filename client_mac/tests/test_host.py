@@ -1,4 +1,5 @@
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -134,12 +135,12 @@ def test_a_takeover_frees_everything_and_a_new_open_works(host, backend, lock):
 
 HOLDER_SCRIPT = textwrap.dedent(
     """
-    import sys, time
+    import os, sys, time
     from pathlib import Path
     from dexter_client.session import ScreenLock
     lock = ScreenLock(Path(sys.argv[1]))
     lock.acquire()
-    print("held", flush=True)
+    print("held", os.getpid(), flush=True)
     time.sleep(60)
     """
 )
@@ -151,18 +152,19 @@ HOLDER_SCRIPT = textwrap.dedent(
 
 
 
-def start_holder(directory) -> subprocess.Popen:
+def start_holder(directory) -> tuple[subprocess.Popen, int]:
     process = subprocess.Popen([sys.executable, "-c", HOLDER_SCRIPT, str(directory)], stdout=subprocess.PIPE, text=True)
-    assert process.stdout.readline().strip() == "held"
-    return process
+    said, pid = process.stdout.readline().split()
+    assert said == "held"
+    return process, int(pid)
 
 
 def test_the_lock_is_free_after_kill_9_of_the_holder(tmp_path):
-    holder = start_holder(tmp_path)
+    holder, pid = start_holder(tmp_path)
     with pytest.raises(ScreenBusy) as refusal:
         ScreenLock(tmp_path).acquire()
-    assert f"process {holder.pid}, started " in str(refusal.value)
-    holder.send_signal(signal.SIGKILL)
+    assert f"process {pid}, started " in str(refusal.value)
+    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
     holder.wait(timeout=10)
     ScreenLock(tmp_path).acquire()
 

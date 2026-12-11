@@ -1,21 +1,36 @@
+import os
+import sys
 from pathlib import Path
 
-import Quartz
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from vla_client.session import Phase, SessionState
 
+if sys.platform == "darwin":
+    import Quartz
+
+ON_WINDOWS = sys.platform == "win32"
 APP_NAME = "Dexter"
 LOG_RETENTION_S = 7 * 24 * 3600
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+THIS_COMPUTER = "this PC" if ON_WINDOWS else "this Mac"
+THIS_COMPUTER_TITLE = "This PC" if ON_WINDOWS else "This Mac"
+
+
+def local_app_data() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
 
 
 def app_support_dir() -> Path:
+    if ON_WINDOWS:
+        return local_app_data() / APP_NAME
     return Path.home() / "Library" / "Application Support" / APP_NAME
 
 
 def logs_dir() -> Path:
+    if ON_WINDOWS:
+        return local_app_data() / APP_NAME / "Logs"
     return Path.home() / "Library" / "Logs" / APP_NAME
 
 
@@ -54,6 +69,9 @@ UV_VARIABLE = "UV"
 LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 8765
 MLX_DEVICE = "mlx"
+CUDA_DEVICE = "cuda:0"
+NVIDIA_SMI = "nvidia-smi"
+TASKKILL = "taskkill"
 MLX_MIN_MACOS = 14
 LOCAL_SERVER_POLL_S = 2.0
 STOP_WITHIN_S = 10.0
@@ -65,23 +83,27 @@ KEY_REFUSED_TEXT = (
     "The server refused the API key. Call setup to enter a new key. "
     "If DEXTER_API_KEY is set in the environment of the dexter-mcp command, change it there instead and restart the MCP."
 )
-WATCHED_EVENTS = (
-    Quartz.kCGEventMouseMoved,
-    Quartz.kCGEventLeftMouseDown,
-    Quartz.kCGEventLeftMouseUp,
-    Quartz.kCGEventLeftMouseDragged,
-    Quartz.kCGEventRightMouseDown,
-    Quartz.kCGEventRightMouseUp,
-    Quartz.kCGEventRightMouseDragged,
-    Quartz.kCGEventOtherMouseDown,
-    Quartz.kCGEventOtherMouseUp,
-    Quartz.kCGEventOtherMouseDragged,
-    Quartz.kCGEventScrollWheel,
-)
-TAP_DISABLED_EVENTS = (
-    Quartz.kCGEventTapDisabledByTimeout,
-    Quartz.kCGEventTapDisabledByUserInput,
-)
+if sys.platform == "darwin":
+    WATCHED_EVENTS = (
+        Quartz.kCGEventMouseMoved,
+        Quartz.kCGEventLeftMouseDown,
+        Quartz.kCGEventLeftMouseUp,
+        Quartz.kCGEventLeftMouseDragged,
+        Quartz.kCGEventRightMouseDown,
+        Quartz.kCGEventRightMouseUp,
+        Quartz.kCGEventRightMouseDragged,
+        Quartz.kCGEventOtherMouseDown,
+        Quartz.kCGEventOtherMouseUp,
+        Quartz.kCGEventOtherMouseDragged,
+        Quartz.kCGEventScrollWheel,
+    )
+    TAP_DISABLED_EVENTS = (
+        Quartz.kCGEventTapDisabledByTimeout,
+        Quartz.kCGEventTapDisabledByUserInput,
+    )
+else:
+    WATCHED_EVENTS = ()
+    TAP_DISABLED_EVENTS = ()
 START_TIMEOUT_S = 5.0
 STOP_JOIN_S = 5.0
 

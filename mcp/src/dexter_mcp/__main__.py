@@ -13,7 +13,7 @@ from dexter_client.setup import (
     LocalServer,
     SavedSetup,
     ServerAddress,
-    runs_mlx,
+    local_device,
     server_command,
     server_source,
 )
@@ -47,9 +47,12 @@ def main() -> None:
     def make_backend(address: ServerAddress, key: KeyStatus) -> LiveBackend:
         return LiveBackend(address, key, settings.takeover_s)
 
+    device = local_device()
+
     def make_local() -> LocalServer:
+        assert device is not None
         version = importlib.metadata.version(DISTRIBUTION)
-        command = server_command(settings.local_server_from or server_source(version))
+        command = server_command(settings.local_server_from or server_source(version), device)
         return LocalServer(command, logs_dir())
 
     if settings.server_url is not None:
@@ -73,7 +76,7 @@ def main() -> None:
             address,
             saved=saved,
             setup_note=setup_note,
-            make_local=make_local if runs_mlx() else None,
+            make_local=make_local if device is not None else None,
             local_start_s=settings.local_start_s,
             runs_here=saved.runs_here() if address is not None else False,
         )

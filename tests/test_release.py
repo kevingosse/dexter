@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -17,6 +18,11 @@ PLUGIN = ROOT / "plugin"
 
 def load(path: Path) -> dict:
     return json.loads(path.read_text())
+
+
+POSIX_LAUNCHER = pytest.mark.skipif(
+    sys.platform == "win32", reason="the plugin launcher is a POSIX shell script and Windows files have no exec bit"
+)
 
 
 def test_every_manifest_has_the_same_name_and_version():
@@ -43,6 +49,7 @@ def test_the_pi_package_points_at_the_skill():
     assert (ROOT / skills[0] / "plan-with-the-vla" / "SKILL.md").is_file()
 
 
+@POSIX_LAUNCHER
 def test_the_codex_mcp_runs_a_script_inside_the_plugin():
     server = load(PLUGIN / "mcp.json")["mcpServers"]["dexter"]
     assert server == {
@@ -145,6 +152,7 @@ def start(data_dir: Path, bin_dir: Path) -> subprocess.CompletedProcess:
     )
 
 
+@POSIX_LAUNCHER
 def test_the_first_start_opens_the_playground_once(tmp_path):
     data_dir = tmp_path / "plugin data"
     bin_dir = fake_open(tmp_path, exit_code=0)
@@ -162,6 +170,7 @@ def test_the_first_start_opens_the_playground_once(tmp_path):
     assert (tmp_path / "started").read_text().splitlines() == ["started", "started"]
 
 
+@POSIX_LAUNCHER
 def test_a_failed_open_still_starts_the_mcp_and_tries_again_next_start(tmp_path):
     data_dir = tmp_path / "plugin data"
     bin_dir = fake_open(tmp_path, exit_code=1)

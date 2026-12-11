@@ -22,7 +22,7 @@ from dexter_client.session import KeyRefusedError
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
 from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content
 from mcp import ClientSession, StdioServerParameters
-from vla_client.mac import resolve_key
+from vla_client.keyboard import resolve_key
 from vla_client.screen import CaptureRestart
 from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
 from vla_protocol import Rect
@@ -268,8 +268,19 @@ START_FAILS_WITHIN_S = 30.0
 TOOLS = ["act", "close", "setup"]
 
 
+def home_env(home) -> dict[str, str]:
+    paths = {"HOME": str(home)}
+    if sys.platform == "win32":
+        paths |= {"USERPROFILE": str(home), "LOCALAPPDATA": str(home), "SYSTEMROOT": os.environ["SYSTEMROOT"]}
+    return paths
+
+
+def support_dir(home) -> Path:
+    return Path(home) / "Dexter" if sys.platform == "win32" else Path(home) / "Library" / "Application Support" / "Dexter"
+
+
 async def initialize_with(env: dict[str, str], home: str):
-    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, "HOME": home})
+    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, **home_env(home)})
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as client:
             with anyio.fail_after(INITIALIZE_WITHIN_S):
@@ -291,7 +302,7 @@ def listening_address(scheme: str) -> tuple[socket.socket, str]:
 
 
 def start_without_initialize(env: dict[str, str], home) -> subprocess.CompletedProcess:
-    full_env = {**env, "HOME": str(home), "PATH": os.environ["PATH"]}
+    full_env = {**env, **home_env(home), "PATH": os.environ["PATH"]}
     return subprocess.run(
         [sys.executable, "-m", "dexter_mcp"],
         env=full_env,
@@ -322,11 +333,11 @@ def test_a_bad_server_url_stops_the_start_with_the_reason(tmp_path):
 def test_without_a_server_url_or_a_saved_setup_the_mcp_starts_and_lists_the_tools(tmp_path):
     _, tools = anyio.run(initialize_with, {}, str(tmp_path))
     assert [tool.name for tool in tools.tools] == TOOLS
-    assert not (tmp_path / "Library" / "Application Support" / "Dexter" / "server.json").exists()
+    assert not (support_dir(tmp_path) / "server.json").exists()
 
 
 async def setup_with(env: dict[str, str], home: str) -> str:
-    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, "HOME": home})
+    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, **home_env(home)})
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as client:
             with anyio.fail_after(INITIALIZE_WITHIN_S):
@@ -336,7 +347,7 @@ async def setup_with(env: dict[str, str], home: str) -> str:
 
 
 def broken_saved_setup(home) -> None:
-    folder = home / "Library" / "Application Support" / "Dexter"
+    folder = support_dir(home)
     folder.mkdir(parents=True)
     (folder / "server.json").write_text("not json")
 
